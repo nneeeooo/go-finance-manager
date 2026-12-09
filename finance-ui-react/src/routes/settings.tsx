@@ -43,7 +43,7 @@ function SettingsPage() {
   if (!user) return <LoginRequired />;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-4 [&>*]:shrink-0">
       <PageHeader title="Settings" description="Your profile, appearance and access" />
       <div className="grid gap-4 lg:grid-cols-2">
         <ProfileCard me={me} />

@@ -20,7 +20,8 @@ export default defineConfig([
     },
   },
   {
-    files: ["src/routes/**/*.{ts,tsx}"],
+    // Route files export Route; shadcn components export their *Variants next to the component
+    files: ["src/routes/**/*.{ts,tsx}", "src/components/ui/**/*.{ts,tsx}"],
     rules: {
       "react-refresh/only-export-components": "off",
     },

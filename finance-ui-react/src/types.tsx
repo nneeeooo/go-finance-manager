@@ -23,7 +23,6 @@ export type Account = {
   userId: string;
   bank: number;
   external_id?: string;
-  monobank_account_id?: string;
   name: string;
   currency: number;
   balance: number; // own money, negative = owed

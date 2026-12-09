@@ -58,7 +58,7 @@ function AccountsPage() {
   if (!user) return <LoginRequired />;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-4 [&>*]:shrink-0">
       <PageHeader
         title="Accounts"
         description={`${accounts.length} ${accounts.length === 1 ? "account" : "accounts"} in ${groups.length} ${groups.length === 1 ? "bank" : "banks"}`}
@@ -140,7 +140,7 @@ function AccountView({ account, onChanged, onEdit }: { account: Account; onChang
   const [error, setError] = useState<string | null>(null);
   const filter = bankFilterOf(account.bank);
   const importBank = filter === "all" ? null : filter;
-  const externalId = account.external_id || account.monobank_account_id;
+  const externalId = account.external_id;
 
   const remove = async () => {
     setBusy(true);
@@ -231,7 +231,7 @@ function AccountView({ account, onChanged, onEdit }: { account: Account; onChang
 /** Name, Monobank account id, balance and credit limit; the bank stays */
 function EditAccountCard({ account, onDone, onCancel }: { account: Account; onDone: () => void; onCancel: () => void }) {
   const [name, setName] = useState(account.name);
-  const [externalId, setExternalId] = useState(account.external_id || account.monobank_account_id || "");
+  const [externalId, setExternalId] = useState(account.external_id ?? "");
   const [balance, setBalance] = useState((account.balance / 100).toFixed(2));
   const [limit, setLimit] = useState(((account.credit_limit ?? 0) / 100).toFixed(2));
   const [busy, setBusy] = useState(false);

@@ -5,6 +5,8 @@ import { useEffect } from "react";
 import { useDashboardStore } from "@/stores/dashboard-store";
 import { LoginRequired } from "@/components/PageHeader";
 import { useAuthStore } from "@/stores/auth-store";
+import { Skeleton } from "@/components/ui/skeleton";
+import { LoadError } from "@/components/LoadError";
 
 export const Route = createFileRoute("/")({
   component: Home,
@@ -23,21 +25,23 @@ function Home() {
   }, [initialized, user, fetchTransactions]);
 
   if (!initialized) {
-    return <div>Loading...</div>;
+    return <Skeleton className="h-64 w-full" />;
   }
 
   if (!user) {
     return <LoginRequired />;
   }
 
+  // Phones: the page scrolls and the list gets most of a screen; desktop: the table fills what the chart leaves
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
-      <FinanceChart transactions={transactions} />
+      <LoadError />
+      <div className="shrink-0">
+        <FinanceChart transactions={transactions} />
+      </div>
 
-      <div className="min-h-96 flex-1 overflow-x-auto rounded-lg border">
-        <div className="h-full min-w-[46rem]">
-          <TransactionsTable transactions={transactions} />
-        </div>
+      <div className="h-[75dvh] shrink-0 overflow-hidden rounded-lg border md:h-auto md:min-h-96 md:flex-1 md:shrink">
+        <TransactionsTable transactions={transactions} />
       </div>
     </div>
   );

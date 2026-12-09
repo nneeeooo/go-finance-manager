@@ -1,7 +1,7 @@
 import type { Transaction, Account } from "@/types";
 import { create } from "zustand";
 import { useAuthStore } from "@/stores/auth-store";
-import { apiFetch } from "@/lib/api";
+import { apiError, apiFetch } from "@/lib/api";
 
 export type BankFilter = "all" | "monobank" | "privatbank" | "vstbank";
 
@@ -27,6 +27,8 @@ type DashboardState = {
   transactions: Transaction[];
   loading: boolean;
   fetched: boolean;
+  /** Why the last load failed (API down, e.g. during a deploy); fetchTransactions again retries */
+  error: string | null;
   fetchTransactions: () => Promise<void>;
   resetTransactions: () => void;
 };
@@ -81,6 +83,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   transactions: [],
   loading: false,
   fetched: false,
+  error: null,
 
   fetchTransactions: async () => {
     if (get().fetched || get().loading) {
@@ -91,7 +94,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
       return;
     }
 
-    set({ loading: true });
+    set({ loading: true, error: null });
 
     try {
       // Also fetch accounts if not loaded
@@ -102,7 +105,8 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
       const response = await apiFetch("/transactions");
 
       if (!response.ok) {
-        throw new Error("Failed to fetch transactions");
+        set({ error: await apiError(response) });
+        return;
       }
 
       const transactions: Transaction[] = await response.json();
@@ -111,6 +115,8 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
         transactions,
         fetched: true,
       });
+    } catch {
+      set({ error: "The server did not answer" });
     } finally {
       set({ loading: false });
     }
@@ -124,6 +130,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
       transactions: [],
       loading: false,
       fetched: false,
+      error: null,
     });
   },
 }));

@@ -3,6 +3,7 @@ import { useEffect, useMemo } from "react";
 
 import { BankBadge } from "@/components/BankBadge";
 import { LoginRequired, PageHeader } from "@/components/PageHeader";
+import { LoadError } from "@/components/LoadError";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { bankName, creditLine, formatMoney } from "@/lib/banks";
@@ -38,11 +39,12 @@ function Grace() {
   if (!user) return <LoginRequired />;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-4 [&>*]:shrink-0">
       <PageHeader
         title="Grace period"
         description="What you owe on credit cards and the date each part must be repaid by to stay interest-free. Cards need a credit limit set on the Accounts page."
       />
+      <LoadError />
 
       {reports.length === 0 && (
         <p className="text-sm text-muted-foreground">No credit cards yet: set a credit limit on a Monobank or PrivatBank account.</p>
