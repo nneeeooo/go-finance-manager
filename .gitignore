@@ -32,3 +32,7 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# Go coverage, Visual Studio
+coverage.out
+.vs/
