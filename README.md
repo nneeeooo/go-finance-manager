@@ -2,9 +2,11 @@
 
 Self-hosted personal finance tracking system with automated bank statement importers and interactive analytics.
 
+Docs: [wiki/](wiki/README.md) (architecture, imports, CI/CD, plans) · agent rules: [AGENTS.md](AGENTS.md)
+
 ## Tech Stack
 
-* **Backend**: Go 1.24, Gin, GORM, PostgreSQL 17, JWT with refresh token rotation (RFC 6819), UUIDv7.
+* **Backend**: Go (see `finance-api/go.mod`), Gin, GORM, PostgreSQL 17, JWT with refresh token rotation (RFC 6819), UUIDv7.
 * **Frontend**: React 19, Vite, Tailwind CSS v4, TanStack (Router, Virtual, Table), Recharts, Zustand.
 * **Web Server & Reverse Proxy**: Nginx (multi-stage container, single-origin API proxy, SPA routing).
 * **Importers**: Monobank REST API fetcher & PrivatBank XLSX parser with deterministic transaction deduplication.
@@ -77,9 +79,8 @@ The project includes ready-to-use Quadlet files in `deploy/quadlets/`:
    ```
 2. Create environment file `~/.config/finance/api.env`:
    ```env
-   APP_HOST=0.0.0.0
    APP_PORT=8080
-   APP_JWT_SECRET=your_production_secret
+   APP_JWT_SECRET=at_least_32_characters_openssl_rand_base64_48
    POSTGRES_HOST=postgres
    POSTGRES_PORT=5432
    POSTGRES_DB=finance-db
@@ -135,7 +136,11 @@ Monobank reports a card's balance **including its credit limit** (35 000 limit, 
 The app stores own money, `balance − creditLimit` (here −32 000), on the account and on each operation, and keeps
 the account's `credit_limit` (refreshed whenever Show cards lists the card).
 
-- **Live:** the Monobank webhook (`POST /api/v1/webhooks/monobank`) saves each purchase and the balance.
+- **Live:** the Monobank webhook (`POST /api/v1/webhooks/monobank`) saves each purchase and the balance. It is off
+  (404) until `MONOBANK_WEBHOOK_SECRET` is set; register the URL with the secret,
+  `https://…/api/v1/webhooks/monobank?token=<secret>`: `bun scripts/register_monobank_webhook.ts <url>` adds the
+  token itself (`MONOBANK_WEBHOOK_SECRET` from the environment or `.env`; use the server's value). Events for accounts
+  nobody linked are ignored.
 - **Update and history:** web UI → Monobank history. Paste the personal token and press Show cards
   (`POST /api/v1/imports/monobank/accounts`): the page lists your Monobank cards. Pick one; a card that is not
   yet one of your accounts is added. Then (`POST /api/v1/imports/monobank`):
