@@ -1,0 +1,119 @@
+# CI: test the API and the UI on every push and PR. CD: on main and v* tags, publish the images to GHCR only after
+# both test jobs pass; the server pulls them by itself (podman auto-update, see wiki/ci-cd.md).
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # never cancel a main/tag run halfway through a push
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  api:
+    name: API (vet, tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: finance-api
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    # config.Load wants these (APP_JWT_SECRET: 32+ characters); the handler tests create and drop their own database on this server.
+    # AUTH_ISSUER stays unset: the tests cover password login, which SSO turns off.
+    env:
+      APP_JWT_SECRET: ci-only-secret-at-least-32-characters-long
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_SSLMODE: disable
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: finance-api/go.mod
+          cache-dependency-path: finance-api/go.sum
+      - run: go vet ./...
+      # ./internal/... only: tests/api are black-box tests against a running server
+      - run: go test -count=1 ./internal/...
+
+  ui:
+    name: UI (lint, test, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: finance-ui-react
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: finance-ui-react/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  image:
+    name: Image (${{ matrix.name }})
+    needs: [api, ui]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - name: api
+            context: ./finance-api
+          - name: ui
+            context: ./finance-ui-react
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository }}-${{ matrix.name }}
+          # latest: what the server runs; sha-<short>: to roll back to; vX.Y.Z on tags
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha
+            type=semver,pattern={{version}}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.context }}/Containerfile
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}

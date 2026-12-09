@@ -9,6 +9,8 @@ ContainerName=finance-ui
 Network=db_net
 PublishPort=127.0.0.1:8085:80
 Pull=newer
+# CD: podman-auto-update.timer pulls a newer :latest from GHCR and restarts the unit (rolls back if it fails)
+AutoUpdate=registry
 
 [Install]
 WantedBy=default.target

@@ -11,6 +11,8 @@ EnvironmentFile=%h/.config/finance/api.env
 # SSO client secret from the auth service (podman secret create go-finance-auth-client-secret -)
 Secret=go-finance-auth-client-secret,type=env,target=AUTH_CLIENT_SECRET
 Pull=newer
+# CD: podman-auto-update.timer pulls a newer :latest from GHCR and restarts the unit (rolls back if it fails)
+AutoUpdate=registry
 
 [Install]
 WantedBy=default.target
