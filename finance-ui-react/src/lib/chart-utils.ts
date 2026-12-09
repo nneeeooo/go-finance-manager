@@ -259,14 +259,43 @@ export interface CurrencySummary {
 
 /** PrivatBank's category for a move between the user's own cards: money did not come in or go out */
 const OWN_TRANSFER_CATEGORY = "Переказ на свою картку";
-export const isOwnTransfer = (tx: Transaction) => tx.category === OWN_TRANSFER_CATEGORY;
+const DAY_MS = 86400000;
+
+/**
+ * Ids of the moves between the user's own cards. PrivatBank tags its side; the other side, at another bank
+ * (Monobank has no categories), is the operation of the opposite amount on another account within a day.
+ */
+export function ownTransferIds(transactions: Transaction[]): Set<string> {
+  const ids = new Set<string>();
+  const untagged = new Map<string, Transaction[]>(); // "currency:amount" -> candidates
+  for (const tx of transactions) {
+    if (tx.category === OWN_TRANSFER_CATEGORY) {
+      ids.add(tx.id);
+    } else {
+      const key = `${tx.currency}:${tx.amount}`;
+      const list = untagged.get(key);
+      if (list) list.push(tx);
+      else untagged.set(key, [tx]);
+    }
+  }
+  for (const tx of transactions) {
+    if (tx.category !== OWN_TRANSFER_CATEGORY) continue;
+    const at = Date.parse(tx.occurred_at);
+    const match = untagged
+      .get(`${tx.currency}:${-tx.amount}`)
+      ?.find((o) => !ids.has(o.id) && o.account_id !== tx.account_id && Math.abs(Date.parse(o.occurred_at) - at) <= DAY_MS);
+    if (match) ids.add(match.id);
+  }
+  return ids;
+}
 
 /** Income and expenses per currency; moves between own cards are left out */
 export function calculateSummaryByCurrency(transactions: Transaction[]): CurrencySummary[] {
   const groups = new Map<number, { income: number; expenses: number }>();
+  const own = ownTransferIds(transactions);
 
   for (const tx of transactions) {
-    if (isOwnTransfer(tx)) continue;
+    if (own.has(tx.id)) continue;
     const curr = tx.currency || 980;
     const entry = groups.get(curr) ?? { income: 0, expenses: 0 };
     if (tx.amount > 0) {
