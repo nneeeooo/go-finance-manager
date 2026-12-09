@@ -20,6 +20,7 @@ import {
 
 import { BankBadge } from "@/components/BankBadge";
 import { LoginRequired, PageHeader } from "@/components/PageHeader";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
@@ -27,9 +28,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Progress } from "@/components/ui/progress";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { apiError, apiFetch } from "@/lib/api";
 import { creditLine, formatMoney } from "@/lib/banks";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 import { useAuthStore } from "@/stores/auth-store";
 import { useDashboardStore } from "@/stores/dashboard-store";
 
@@ -89,17 +95,13 @@ const longDay = (d: Date) => format(d, "d MMM yyyy", { locale: uk });
 const day = (unix: number) => format(unix * 1000, "dd.MM.yy");
 const unix = (d: Date) => Math.floor(d.getTime() / 1000);
 
-/** A radio card, like the card picker */
-function Choice({ checked, onSelect, icon, title, children }: { checked: boolean; onSelect: () => void; icon: ReactNode; title: string; children: ReactNode }) {
+/** A radio card: the whole card is the label of its RadioGroupItem */
+function Choice({ value, disabled, icon, title, children }: { value: string; disabled?: boolean; icon: ReactNode; title: string; children: ReactNode }) {
   return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={checked}
-      onClick={onSelect}
+    <label
       className={cn(
-        "flex items-start gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-muted/50 [&_svg]:mt-0.5 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground",
-        checked && "border-primary ring-1 ring-primary",
+        "flex cursor-pointer items-start gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-muted/50 has-data-checked:border-primary has-data-checked:ring-1 has-data-checked:ring-primary has-disabled:cursor-default has-disabled:opacity-60",
+        "[&>svg]:mt-0.5 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground",
       )}
     >
       {icon}
@@ -107,7 +109,8 @@ function Choice({ checked, onSelect, icon, title, children }: { checked: boolean
         <span className="font-medium">{title}</span>
         <span className="text-xs text-muted-foreground">{children}</span>
       </span>
-    </button>
+      <RadioGroupItem value={value} disabled={disabled} className="mt-0.5" />
+    </label>
   );
 }
 
@@ -118,6 +121,7 @@ export function MonobankImport({ preselected }: { preselected?: string }) {
   const fetchAccounts = useDashboardStore((state) => state.fetchAccounts);
   const resetTransactions = useDashboardStore((state) => state.resetTransactions);
 
+  const isMobile = useIsMobile();
   const [today] = useState(() => new Date());
   const [token, setToken] = useState("");
   const [cards, setCards] = useState<MonoAccount[] | null>(null);
@@ -162,6 +166,8 @@ export function MonobankImport({ preselected }: { preselected?: string }) {
       const next: Job = await r.json();
       setJob(next);
       if (next.status !== "running") {
+        if (next.status === "done") toast.success(`Monobank: ${next.created} new of ${next.fetched} operations`);
+        if (next.status === "error") toast.error("Monobank fetch stopped", { description: next.error });
         // The card's "New operations" now starts from what this fetch saved
         const newest = next.newest_at;
         if (newest)
@@ -253,14 +259,14 @@ export function MonobankImport({ preselected }: { preselected?: string }) {
     }
   };
 
-  if (!initialized) return null;
+  if (!initialized) return <Skeleton className="h-64 w-full" />;
   if (!user) return <LoginRequired />;
 
   const wait = job?.next_call_at ? Math.max(0, Math.ceil((Date.parse(job.next_call_at) - clock) / 1000)) : 0;
   const newest = card?.newest_saved_at ? new Date(card.newest_saved_at) : null;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-4 [&>*]:shrink-0">
       <PageHeader
         title="Fetch Monobank history"
         description="Pick a card, then fetch its new operations or a date range. Monobank allows one call a minute, 31 days each."
@@ -298,32 +304,17 @@ export function MonobankImport({ preselected }: { preselected?: string }) {
 
           {cards && cards.length === 0 && <p className="text-sm text-muted-foreground">This token has no card accounts.</p>}
           {cards && cards.length > 0 && (
-            <div role="radiogroup" aria-label="Card to fetch" className="grid gap-2 sm:grid-cols-2">
+            <RadioGroup aria-label="Card to fetch" value={cardId} onValueChange={(v) => setCardId(v as string)} className="sm:grid-cols-2">
               {cards.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={c.id === cardId}
-                  disabled={running}
-                  onClick={() => setCardId(c.id)}
-                  className={cn(
-                    "flex items-start gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-muted/50 disabled:opacity-60",
-                    c.id === cardId && "border-primary ring-1 ring-primary",
-                  )}
-                >
-                  <CreditCard className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="font-medium">{cardName(c)}</span>
-                    <span className={cn("tabular-nums text-sm", c.balance < 0 && "text-red-600 dark:text-red-400")}>{formatMoney(c.balance, c.currency)}</span>
-                    {c.credit_limit > 0 && <span className="text-xs text-muted-foreground tabular-nums">{creditLine(c.balance, c.credit_limit, c.currency)}</span>}
-                    <span className="truncate text-xs text-muted-foreground">
-                      {c.linked_account_id ? `Saved as “${localName(c.linked_account_id) ?? "your account"}”` : "New: will be added to your accounts"}
-                    </span>
+                <Choice key={c.id} value={c.id} disabled={running} icon={<CreditCard />} title={cardName(c)}>
+                  <span className={cn("block text-sm text-foreground tabular-nums", c.balance < 0 && "text-red-600 dark:text-red-400")}>{formatMoney(c.balance, c.currency)}</span>
+                  {c.credit_limit > 0 && <span className="block tabular-nums">{creditLine(c.balance, c.credit_limit, c.currency)}</span>}
+                  <span className="block truncate">
+                    {c.linked_account_id ? `Saved as “${localName(c.linked_account_id) ?? "your account"}”` : "New: will be added to your accounts"}
                   </span>
-                </button>
+                </Choice>
               ))}
-            </div>
+            </RadioGroup>
           )}
         </CardContent>
       </Card>
@@ -336,16 +327,16 @@ export function MonobankImport({ preselected }: { preselected?: string }) {
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
-          <div role="radiogroup" aria-label="What to fetch" className="grid gap-2 sm:grid-cols-2">
-            <Choice checked={mode === "update"} onSelect={() => setMode("update")} icon={<RefreshCw />} title="New operations">
+          <RadioGroup aria-label="What to fetch" value={mode} onValueChange={(v) => setMode(v as "update" | "range")} className="sm:grid-cols-2">
+            <Choice value="update" icon={<RefreshCw />} title="New operations">
               {newest
                 ? `Newest saved: ${longDay(newest)}. Fetches from ${longDay(new Date(updateStart * 1000))}, so pending holds are refreshed.`
                 : "Nothing saved yet: fetches the last 31 days."}
             </Choice>
-            <Choice checked={mode === "range"} onSelect={() => setMode("range")} icon={<History />} title="Date range">
+            <Choice value="range" icon={<History />} title="Date range">
               Older history, or a period again. Up to about 2 years at once.
             </Choice>
-          </div>
+          </RadioGroup>
 
           {mode === "range" && (
             <div className="flex flex-col gap-1.5">
@@ -358,7 +349,7 @@ export function MonobankImport({ preselected }: { preselected?: string }) {
                 <PopoverContent className="w-auto p-0" align="start">
                   <Calendar
                     mode="range"
-                    numberOfMonths={2}
+                    numberOfMonths={isMobile ? 1 : 2}
                     captionLayout="dropdown"
                     locale={uk}
                     selected={range}
@@ -392,10 +383,10 @@ export function MonobankImport({ preselected }: { preselected?: string }) {
       </Card>
 
       {error && (
-        <p className="flex items-center gap-2 text-sm text-destructive">
-          <AlertCircle className="size-4" />
-          {error}
-        </p>
+        <Alert variant="destructive">
+          <AlertCircle />
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
       )}
 
       {job && (
@@ -420,12 +411,7 @@ export function MonobankImport({ preselected }: { preselected?: string }) {
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
-            <div className="h-2 overflow-hidden rounded-full bg-muted">
-              <div
-                className={cn("h-full rounded-full transition-all", job.status === "error" ? "bg-destructive" : "bg-primary")}
-                style={{ width: `${(job.windows_done / Math.max(1, job.windows.length)) * 100}%` }}
-              />
-            </div>
+            <Progress value={(job.windows_done / Math.max(1, job.windows.length)) * 100} aria-label="Fetch progress" />
             <div className="flex flex-wrap gap-1.5">
               {job.windows.map((w, i) => (
                 <Badge
