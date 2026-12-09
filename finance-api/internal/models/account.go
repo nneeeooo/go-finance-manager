@@ -23,9 +23,11 @@ type Account struct {
 	UserID uuid.UUID `gorm:"type:uuid;not null;index" json:"user_id"`
 	User   User      `gorm:"foreignKey:UserID" json:"-"`
 
-	Bank              Bank   `gorm:"not null" json:"bank"`
-	ExternalID        string `gorm:"type:varchar(128);index;not null;default:''" json:"external_id"`
-	MonobankAccountID string `gorm:"type:text;not null;default:''" json:"monobank_account_id,omitempty"`
+	Bank       Bank   `gorm:"not null" json:"bank"`
+	ExternalID string `gorm:"type:varchar(128);index;not null;default:''" json:"external_id"`
+	// MonobankVerified: the user's own Monobank token has read this card (accounts list or a statement fetch).
+	// The webhook writes only to verified accounts: knowing a card's id must not be enough to receive its purchases.
+	MonobankVerified bool `gorm:"not null;default:false" json:"monobank_verified"`
 
 	Name string `gorm:"type:varchar(100);not null" json:"name"`
 
@@ -42,12 +44,6 @@ type Account struct {
 func (a *Account) BeforeCreate(tx *gorm.DB) error {
 	if a.ID == uuid.Nil {
 		a.ID = uuid.Must(uuid.NewV7())
-	}
-	if a.ExternalID == "" && a.MonobankAccountID != "" {
-		a.ExternalID = a.MonobankAccountID
-	}
-	if a.MonobankAccountID == "" && a.ExternalID != "" {
-		a.MonobankAccountID = a.ExternalID
 	}
 	return nil
 }

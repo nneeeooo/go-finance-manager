@@ -1,7 +1,7 @@
 package handlers
 
 import (
-	"errors"
+	"crypto/subtle"
 	"finance-api/internal/config"
 	monobank_dto "finance-api/internal/dto/monobank"
 	"finance-api/internal/models"
@@ -13,9 +13,14 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-func verifyWebhookSecret(c *gin.Context, cfg *config.Config) bool {
+// webhookAllowed: the request carries MONOBANK_WEBHOOK_SECRET. Monobank can only call a fixed URL, so the secret
+// comes in its query (?token=); main.go keeps this path out of the request log. Writes the error otherwise.
+// No secret configured: the webhook is off (404), never open.
+func webhookAllowed(c *gin.Context) bool {
+	cfg := c.MustGet("config").(*config.Config)
 	if cfg.MonobankWebhookSecret == "" {
-		return true // No secret configured, allow (open or development mode)
+		c.JSON(http.StatusNotFound, gin.H{"error": "The Monobank webhook is off: set MONOBANK_WEBHOOK_SECRET"})
+		return false
 	}
 
 	provided := c.Query("token")
@@ -29,22 +34,25 @@ func verifyWebhookSecret(c *gin.Context, cfg *config.Config) bool {
 		provided = c.GetHeader("X-Token")
 	}
 
-	return provided == cfg.MonobankWebhookSecret
+	if subtle.ConstantTimeCompare([]byte(provided), []byte(cfg.MonobankWebhookSecret)) != 1 {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized webhook token"})
+		return false
+	}
+	return true
 }
 
 // MonobankWebhookCheck godoc
 // @Summary Monobank webhook check
-// @Description Monobank calls it with GET when the webhook is set. With MONOBANK_WEBHOOK_SECRET set, the secret must
-// @Description come as ?token=, ?secret=, X-Webhook-Secret or X-Token.
+// @Description Monobank calls it with GET when the webhook is set. The MONOBANK_WEBHOOK_SECRET must come as ?token=,
+// @Description ?secret=, X-Webhook-Secret or X-Token; without that variable the webhook is off (404).
 // @Tags webhooks
 // @Produce json
 // @Success 200 {object} ErrorResponse
 // @Failure 401 {object} ErrorResponse "Wrong webhook secret"
+// @Failure 404 {object} ErrorResponse "Webhook off (no secret configured)"
 // @Router /webhooks/monobank [get]
 func MonobankWebhookCheck(c *gin.Context) {
-	cfg := c.MustGet("config").(*config.Config)
-	if !verifyWebhookSecret(c, cfg) {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized webhook token"})
+	if !webhookAllowed(c) {
 		return
 	}
 
@@ -53,7 +61,8 @@ func MonobankWebhookCheck(c *gin.Context) {
 
 // MonobankWebhookReceive godoc
 // @Summary Monobank statement item
-// @Description Saves one live purchase (idempotent, same id as a month fetch) and the account's balance.
+// @Description Saves one live purchase (idempotent, same id as a month fetch) and, unless a newer operation is
+// @Description already saved, the account's balance. Events for an unknown account are ignored (200).
 // @Tags webhooks
 // @Accept json
 // @Produce json
@@ -61,12 +70,10 @@ func MonobankWebhookCheck(c *gin.Context) {
 // @Success 200 {object} map[string]any
 // @Failure 400 {object} ErrorResponse
 // @Failure 401 {object} ErrorResponse "Wrong webhook secret"
-// @Failure 404 {object} ErrorResponse "No matching Monobank account"
+// @Failure 404 {object} ErrorResponse "Webhook off (no secret configured)"
 // @Router /webhooks/monobank [post]
 func MonobankWebhookReceive(c *gin.Context) {
-	cfg := c.MustGet("config").(*config.Config)
-	if !verifyWebhookSecret(c, cfg) {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized webhook token"})
+	if !webhookAllowed(c) {
 		return
 	}
 
@@ -85,70 +92,71 @@ func MonobankWebhookReceive(c *gin.Context) {
 	db := c.MustGet("db").(*gorm.DB)
 	item := req.Data.StatementItem
 
-	// 1. Resolve Account
-	var account models.Account
-	accountFound := false
-
-	if req.Data.Account != "" && req.Data.Account != "0" {
-		err := db.Where("bank = ? AND (external_id = ? OR monobank_account_id = ?)",
-			models.BankMonobank, req.Data.Account, req.Data.Account).First(&account).Error
-		if err == nil {
-			accountFound = true
+	// 1. Every verified account linked to this Monobank account id (a shared card can be linked by two users).
+	// Only exact matches whose owner proved access with a token: a guess (e.g. by currency) or a copied id could put
+	// the purchase into another user's account. Unknown accounts answer 200, or Monobank keeps retrying them.
+	var accounts []models.Account
+	if req.Data.Account != "" {
+		if err := db.Where("bank = ? AND external_id = ? AND monobank_verified", models.BankMonobank, req.Data.Account).Find(&accounts).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to find the account"})
+			return
 		}
 	}
-
-	// Fallback: match by currency if account is default "0" or not directly matched
-	if !accountFound {
-		err := db.Where("bank = ? AND currency = ?", models.BankMonobank, item.CurrencyCode).
-			Order("created_at ASC").First(&account).Error
-		if err == nil {
-			accountFound = true
-		}
-	}
-
-	if !accountFound {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Matching Monobank account not found in database"})
+	if len(accounts) == 0 {
+		c.JSON(http.StatusOK, gin.H{"status": "ignored", "reason": "unknown account"})
 		return
 	}
 
-	// 2. Same row (and deterministic id) as a month fetch of this statement item
-	transaction := services.MonobankTransaction(account, models.MonobankStatement{
+	// 2. Per account the same row (and deterministic id, which includes the account) as a month fetch of this item
+	statement := models.MonobankStatement{
 		ID: item.ID, Time: item.Time, Description: item.Description, MCC: item.MCC, Amount: item.Amount,
 		OperationAmount: item.OperationAmount, CurrencyCode: item.CurrencyCode, CommissionRate: item.CommissionRate,
 		CashbackAmount: item.CashbackAmount, Balance: item.Balance, Hold: item.Hold, ReceiptID: item.ReceiptID,
 		Comment: item.Comment,
-	})
-	txID := transaction.ID
-
-	// 3. Upsert transaction (idempotent: updates hold, balance, etc. if already exists)
+	}
+	saved := make([]gin.H, len(accounts))
 	err := db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.OnConflict{
-			Columns: []clause.Column{{Name: "id"}},
-			DoUpdates: clause.AssignmentColumns([]string{
-				"hold", "balance", "amount", "operation_amount", "cashback_amount", "commission_rate", "updated_at",
-			}),
-		}).Create(&transaction).Error; err != nil {
-			return err
+		for i, account := range accounts {
+			transaction := services.MonobankTransaction(account, statement)
+			saved[i] = gin.H{"transaction_id": transaction.ID, "account_id": account.ID}
+			if err := saveWebhookItem(tx, account, transaction); err != nil {
+				return err
+			}
 		}
-
-		// Latest account balance: own money, as the row computed it (Monobank's minus the credit limit)
-		if err := tx.Model(&account).Update("balance", transaction.Balance).Error; err != nil {
-			return err
-		}
-
 		return nil
 	})
-
 	if err != nil {
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save webhook transaction"})
-			return
-		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save webhook transaction"})
+		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"status":         "ok",
-		"transaction_id": txID,
-		"account_id":     account.ID,
+		"transaction_id": saved[0]["transaction_id"],
+		"account_id":     saved[0]["account_id"],
+		"saved":          saved,
 	})
+}
+
+// saveWebhookItem upserts the operation (idempotent: a later event of the same item updates hold, balance, etc.)
+// and the account balance: own money, as the row computed it (Monobank's minus the credit limit). A retried older
+// event must not overwrite the balance of a newer operation, so the balance changes only when none is saved.
+func saveWebhookItem(tx *gorm.DB, account models.Account, transaction models.Transaction) error {
+	if err := tx.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "id"}},
+		DoUpdates: clause.AssignmentColumns([]string{
+			"hold", "balance", "amount", "operation_amount", "cashback_amount", "commission_rate", "updated_at",
+		}),
+	}).Create(&transaction).Error; err != nil {
+		return err
+	}
+	var newer int64
+	if err := tx.Model(&models.Transaction{}).
+		Where("account_id = ? AND occurred_at > ?", account.ID, transaction.OccurredAt).Count(&newer).Error; err != nil {
+		return err
+	}
+	if newer > 0 {
+		return nil
+	}
+	return tx.Model(&account).Update("balance", transaction.Balance).Error
 }

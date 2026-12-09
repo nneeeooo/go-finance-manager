@@ -3,6 +3,7 @@ package handlers_test
 import (
 	"bytes"
 	"encoding/json"
+	"finance-api/internal/models"
 	"fmt"
 	"mime/multipart"
 	"net/http"
@@ -239,6 +240,7 @@ func TestListMonobankAccounts(t *testing.T) {
 		t.Fatalf("own balance: %v, limit %v", got[0]["balance"], got[0]["credit_limit"])
 	}
 	assertAccount(t, userID, linked.ID, -3200000, 3500000)
+	assertVerified(t, linked.ID, true) // the user's token can read the card: webhook purchases may go there
 	list("bad", http.StatusBadRequest) // Monobank refused the token
 	list("", http.StatusBadRequest)    // regular user without a token
 }
@@ -368,6 +370,21 @@ func TestMonobankUpdatePages(t *testing.T) {
 	}
 	// Statement balance 777 includes the 1000 limit: the account keeps own money
 	assertAccount(t, userID, acc.ID, 777-1000, 1000)
+	assertVerified(t, acc.ID, true) // the token fetched the card's statement
+
+	// A new card id must be proven again
+	apitest.New().Handler(router).Patch("/api/v1/accounts/"+acc.ID).Header("Authorization", auth).
+		JSON(`{"external_id":"someone-elses-card"}`).Expect(t).Status(http.StatusOK).End()
+	assertVerified(t, acc.ID, false)
+}
+
+func assertVerified(t *testing.T, accountID string, want bool) {
+	t.Helper()
+	var a models.Account
+	testDB.First(&a, "id = ?", accountID)
+	if a.MonobankVerified != want {
+		t.Fatalf("account %s: monobank_verified %v, want %v", accountID, a.MonobankVerified, want)
+	}
 }
 
 func assertAccount(t *testing.T, userID, accountID string, balance, creditLimit int64) {

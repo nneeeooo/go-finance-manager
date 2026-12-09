@@ -435,7 +435,7 @@ func ListMonobankAccounts(c *gin.Context) {
 			out[i].LinkedAccountID = &id
 			// Keep the saved account current: the limit can change, and the balance is fresh here
 			if err := db.Model(&models.Account{}).Where("id = ?", id).
-				Updates(map[string]any{"credit_limit": a.CreditLimit, "balance": out[i].Balance}).Error; err != nil {
+				Updates(map[string]any{"credit_limit": a.CreditLimit, "balance": out[i].Balance, "monobank_verified": true}).Error; err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update the account"})
 				return
 			}

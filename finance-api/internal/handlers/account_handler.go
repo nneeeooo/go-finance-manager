@@ -8,7 +8,6 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/go-playground/validator/v10"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -28,7 +27,6 @@ import (
 // @Router /accounts [post]
 func CreateAccount(c *gin.Context) {
 	var req account_dto.CreateAccountRequest
-	var validate = validator.New()
 
 	// Bind
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -48,20 +46,14 @@ func CreateAccount(c *gin.Context) {
 
 	userID := c.MustGet("user_id").(uuid.UUID)
 
-	externalID := req.ExternalID
-	if externalID == "" {
-		externalID = req.MonobankAccountID
-	}
-
 	account := models.Account{
-		UserID:            userID,
-		Bank:              req.Bank,
-		ExternalID:        externalID,
-		MonobankAccountID: externalID,
-		Name:              req.Name,
-		Currency:          req.Currency,
-		Balance:           req.Balance,
-		CreditLimit:       req.CreditLimit,
+		UserID:      userID,
+		Bank:        req.Bank,
+		ExternalID:  req.ExternalID,
+		Name:        req.Name,
+		Currency:    req.Currency,
+		Balance:     req.Balance,
+		CreditLimit: req.CreditLimit,
 	}
 
 	db := c.MustGet("db").(*gorm.DB)
@@ -185,28 +177,10 @@ func GetAccountTransactions(c *gin.Context) {
 		return
 	}
 
-	// Respond
+	// Same reply as /transactions (this copy once left out the currency)
 	responses := make([]transaction_dto.TransactionResponse, len(transactions))
-
-	for i, transaction := range transactions {
-		responses[i] = transaction_dto.TransactionResponse{
-			ID:                transaction.ID,
-			AccountID:         transaction.AccountID,
-			BankID:            uint16(transaction.BankID),
-			ExternalID:        transaction.ExternalID,
-			Amount:            transaction.Amount,
-			OperationAmount:   transaction.OperationAmount,
-			OperationCurrency: transaction.OperationCurrency,
-			Balance:           transaction.Balance,
-			CashbackAmount:    transaction.CashbackAmount,
-			CommissionRate:    transaction.CommissionRate,
-			MCC:               transaction.MCC,
-			Category:          transaction.Category,
-			Description:       transaction.Description,
-			Comment:           transaction.Comment,
-			Hold:              transaction.Hold,
-			OccurredAt:        transaction.OccurredAt,
-		}
+	for i, t := range transactions {
+		responses[i] = transactionResponse(t)
 	}
 
 	c.JSON(http.StatusOK, responses)
@@ -278,7 +252,7 @@ func UpdateAccount(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
 		return
 	}
-	if err := validator.New().Struct(req); err != nil {
+	if err := validate.Struct(req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid input"})
 		return
 	}
@@ -303,7 +277,9 @@ func UpdateAccount(c *gin.Context) {
 	}
 	if req.ExternalID != nil {
 		updates["external_id"] = *req.ExternalID
-		updates["monobank_account_id"] = *req.ExternalID // kept in step, as on create
+		if *req.ExternalID != account.ExternalID {
+			updates["monobank_verified"] = false // a new card id must be proven again with a token
+		}
 	}
 	if req.Currency != nil {
 		updates["currency"] = *req.Currency

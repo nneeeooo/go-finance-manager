@@ -15,9 +15,7 @@ import (
 	"finance-api/internal/routes"
 	"finance-api/internal/services"
 	"os"
-	"time"
 
-	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 
 	redoc "github.com/mvrilo/go-redoc"
@@ -39,30 +37,10 @@ func main() {
 		panic(err)
 	}
 
-	r := gin.Default()
-
-	r.Use(cors.New(cors.Config{
-		AllowOrigins: []string{
-			"http://localhost:5173",
-		},
-		AllowMethods: []string{
-			"GET",
-			"POST",
-			"PUT",
-			"PATCH",
-			"DELETE",
-			"OPTIONS",
-		},
-		AllowHeaders: []string{
-			"Origin",
-			"Content-Type",
-			"Accept",
-			"Authorization",
-			"X-Requested-With",
-		},
-		AllowCredentials: true,
-		MaxAge:           12 * time.Hour,
-	}))
+	// No CORS: the browser always talks to one origin (Vite proxies /api and /auth in dev, nginx in production).
+	// The Monobank webhook's secret is in its query, so that path stays out of the request log.
+	r := gin.New()
+	r.Use(gin.LoggerWithConfig(gin.LoggerConfig{SkipPaths: []string{"/api/v1/webhooks/monobank"}}), gin.Recovery())
 
 	if cfg.GinMode == gin.ReleaseMode {
 		gin.SetMode(gin.ReleaseMode)

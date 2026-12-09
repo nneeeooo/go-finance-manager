@@ -18,7 +18,6 @@ import (
 	"finance-api/internal/services"
 	"finance-api/internal/utils"
 
-	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/steinfletcher/apitest"
@@ -202,6 +201,7 @@ func TestMain(m *testing.M) {
 	cloneCfg := *testCfg
 	cloneCfg.PostgresDB = testDBName
 	cloneCfg.GinMode = "test"
+	cloneCfg.MonobankWebhookSecret = webhookSecret
 	testCfg = &cloneCfg
 
 	gin.SetMode(gin.TestMode)
@@ -216,7 +216,6 @@ func TestMain(m *testing.M) {
 	}
 
 	router = gin.New()
-	router.Use(cors.Default())
 	router.Use(func(c *gin.Context) {
 		c.Set("db", db)
 		c.Set("config", testCfg)

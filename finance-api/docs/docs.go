@@ -1942,7 +1942,7 @@ const docTemplate = `{
         },
         "/webhooks/monobank": {
             "get": {
-                "description": "Monobank calls it with GET when the webhook is set. With MONOBANK_WEBHOOK_SECRET set, the secret must\ncome as ?token=, ?secret=, X-Webhook-Secret or X-Token.",
+                "description": "Monobank calls it with GET when the webhook is set. The MONOBANK_WEBHOOK_SECRET must come as ?token=,\n?secret=, X-Webhook-Secret or X-Token; without that variable the webhook is off (404).",
                 "produces": [
                     "application/json"
                 ],
@@ -1962,11 +1962,17 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
+                    },
+                    "404": {
+                        "description": "Webhook off (no secret configured)",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
                     }
                 }
             },
             "post": {
-                "description": "Saves one live purchase (idempotent, same id as a month fetch) and the account's balance.",
+                "description": "Saves one live purchase (idempotent, same id as a month fetch) and, unless a newer operation is\nalready saved, the account's balance. Events for an unknown account are ignored (200).",
                 "consumes": [
                     "application/json"
                 ],
@@ -2009,7 +2015,7 @@ const docTemplate = `{
                         }
                     },
                     "404": {
-                        "description": "No matching Monobank account",
+                        "description": "Webhook off (no secret configured)",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -2043,9 +2049,6 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "external_id": {
-                    "type": "string"
-                },
-                "monobank_account_id": {
                     "type": "string"
                 },
                 "name": {
@@ -2085,9 +2088,6 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "id": {
-                    "type": "string"
-                },
-                "monobank_account_id": {
                     "type": "string"
                 },
                 "name": {

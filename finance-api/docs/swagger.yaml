@@ -15,8 +15,6 @@ definitions:
         type: integer
       external_id:
         type: string
-      monobank_account_id:
-        type: string
       name:
         type: string
       user_id:
@@ -46,8 +44,6 @@ definitions:
       external_id:
         type: string
       id:
-        type: string
-      monobank_account_id:
         type: string
       name:
         type: string
@@ -1848,8 +1844,8 @@ paths:
   /webhooks/monobank:
     get:
       description: |-
-        Monobank calls it with GET when the webhook is set. With MONOBANK_WEBHOOK_SECRET set, the secret must
-        come as ?token=, ?secret=, X-Webhook-Secret or X-Token.
+        Monobank calls it with GET when the webhook is set. The MONOBANK_WEBHOOK_SECRET must come as ?token=,
+        ?secret=, X-Webhook-Secret or X-Token; without that variable the webhook is off (404).
       produces:
       - application/json
       responses:
@@ -1861,14 +1857,19 @@ paths:
           description: Wrong webhook secret
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
+        "404":
+          description: Webhook off (no secret configured)
+          schema:
+            $ref: '#/definitions/handlers.ErrorResponse'
       summary: Monobank webhook check
       tags:
       - webhooks
     post:
       consumes:
       - application/json
-      description: Saves one live purchase (idempotent, same id as a month fetch)
-        and the account's balance.
+      description: |-
+        Saves one live purchase (idempotent, same id as a month fetch) and, unless a newer operation is
+        already saved, the account's balance. Events for an unknown account are ignored (200).
       parameters:
       - description: Monobank StatementItem event
         in: body
@@ -1893,7 +1894,7 @@ paths:
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "404":
-          description: No matching Monobank account
+          description: Webhook off (no secret configured)
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
       summary: Monobank statement item

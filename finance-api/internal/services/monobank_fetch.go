@@ -220,9 +220,20 @@ func (j *MonobankFetchJob) Run(db *gorm.DB, client *resty.Client, account models
 				fail(fmt.Errorf("%s–%s: save: %w", day(w.From), day(w.To), err))
 				return
 			}
+			// Monobank gave this token the card's statement: the account is the token owner's card
+			if !account.MonobankVerified {
+				if err := db.Model(&models.Account{}).Where("id = ?", account.ID).Update("monobank_verified", true).Error; err != nil {
+					fail(fmt.Errorf("save the account: %w", err))
+					return
+				}
+				account.MonobankVerified = true
+			}
 			// Items come newest first: the very first one of the run is the account's current balance (own money)
 			if i == 0 && to == w.To && len(items) > 0 && w.To >= time.Now().Add(-time.Hour).Unix() {
-				db.Model(&models.Account{}).Where("id = ?", account.ID).Update("balance", txs[0].Balance)
+				if err := db.Model(&models.Account{}).Where("id = ?", account.ID).Update("balance", txs[0].Balance).Error; err != nil {
+					fail(fmt.Errorf("save the balance: %w", err))
+					return
+				}
 			}
 			j.update(func(j *MonobankFetchJob) {
 				j.Fetched += len(items)

@@ -12,10 +12,14 @@ import (
 	"github.com/steinfletcher/apitest"
 )
 
+// webhookSecret: MONOBANK_WEBHOOK_SECRET of the test config (set in TestMain)
+const webhookSecret = "secret-token-xyz-123"
+
 func TestMonobankWebhookCheck(t *testing.T) {
 	apitest.New().
 		Handler(router).
 		Get("/api/v1/webhooks/monobank").
+		Query("token", webhookSecret).
 		Expect(t).
 		Status(http.StatusOK).
 		Assert(func(res *http.Response, _ *http.Request) error {
@@ -36,6 +40,7 @@ func TestMonobankWebhookReceivePing(t *testing.T) {
 	apitest.New().
 		Handler(router).
 		Post("/api/v1/webhooks/monobank").
+		Query("token", webhookSecret).
 		JSON(`{
 			"type": "Ping",
 			"data": {}
@@ -51,14 +56,14 @@ func TestMonobankWebhookReceiveTransactionAndBalanceUpdate(t *testing.T) {
 	// Create Monobank account with known ExternalID
 	cardExternalID := fmt.Sprintf("mono_card_%d", time.Now().UnixNano())
 	account := models.Account{
-		ID:                uuid.Must(uuid.NewV7()),
-		UserID:            uuid.Must(uuid.Parse(userID)),
-		Bank:              models.BankMonobank,
-		ExternalID:        cardExternalID,
-		MonobankAccountID: cardExternalID,
-		Name:              "Monobank Black",
-		Currency:          980,
-		Balance:           500000, // 5,000.00 UAH
+		ID:               uuid.Must(uuid.NewV7()),
+		UserID:           uuid.Must(uuid.Parse(userID)),
+		Bank:             models.BankMonobank,
+		ExternalID:       cardExternalID,
+		MonobankVerified: true,
+		Name:             "Monobank Black",
+		Currency:         980,
+		Balance:          500000, // 5,000.00 UAH
 	}
 	testDB.Create(&account)
 
@@ -97,6 +102,7 @@ func TestMonobankWebhookReceiveTransactionAndBalanceUpdate(t *testing.T) {
 	apitest.New().
 		Handler(router).
 		Post("/api/v1/webhooks/monobank").
+		Query("token", webhookSecret).
 		JSON(webhookPayload).
 		Expect(t).
 		Status(http.StatusOK).
@@ -151,6 +157,7 @@ func TestMonobankWebhookReceiveTransactionAndBalanceUpdate(t *testing.T) {
 	apitest.New().
 		Handler(router).
 		Post("/api/v1/webhooks/monobank").
+		Query("token", webhookSecret).
 		JSON(settlePayload).
 		Expect(t).
 		Status(http.StatusOK).
@@ -169,57 +176,153 @@ func TestMonobankWebhookReceiveTransactionAndBalanceUpdate(t *testing.T) {
 	}
 }
 
-func TestMonobankWebhookAccountFallback(t *testing.T) {
+// An event for an account nobody linked is ignored: it must never land in another user's account of that currency
+func TestMonobankWebhookUnknownAccountIgnored(t *testing.T) {
 	userID := createTestUser(t)
-
-	// Create Monobank account with currency 980
-	account := models.Account{
+	other := models.Account{
 		ID:         uuid.Must(uuid.NewV7()),
 		UserID:     uuid.Must(uuid.Parse(userID)),
 		Bank:       models.BankMonobank,
-		ExternalID: fmt.Sprintf("fallback_card_%d", time.Now().UnixNano()),
-		Name:       "Monobank Default",
+		ExternalID: fmt.Sprintf("someone_card_%d", time.Now().UnixNano()),
+		Name:       "Someone's Monobank",
 		Currency:   980,
 		Balance:    100000,
 	}
-	testDB.Create(&account)
+	testDB.Create(&other)
 
-	// Webhook sent with account "0" (Monobank default account indicator)
-	monoTxID := fmt.Sprintf("tx_fallback_%d", time.Now().UnixNano())
-	nowUnix := time.Now().Unix()
-
-	fallbackPayload := fmt.Sprintf(`{
+	monoTxID := fmt.Sprintf("tx_unknown_%d", time.Now().UnixNano())
+	payload := fmt.Sprintf(`{
 		"type": "StatementItem",
 		"data": {
-			"account": "0",
-			"statementItem": {
-				"id": "%s",
-				"time": %d,
-				"description": "Taxi",
-				"mcc": 4121,
-				"amount": -15000,
-				"currencyCode": 980,
-				"balance": 85000
-			}
+			"account": "not_linked_%d",
+			"statementItem": {"id": "%s", "time": %d, "description": "Taxi", "mcc": 4121, "amount": -15000, "currencyCode": 980, "balance": 85000}
 		}
-	}`, monoTxID, nowUnix)
+	}`, time.Now().UnixNano(), monoTxID, time.Now().Unix())
 
 	apitest.New().
 		Handler(router).
 		Post("/api/v1/webhooks/monobank").
-		JSON(fallbackPayload).
+		Query("token", webhookSecret).
+		JSON(payload).
 		Expect(t).
 		Status(http.StatusOK).
 		End()
+
+	var count int64
+	testDB.Model(&models.Transaction{}).Where("external_id = ?", monoTxID).Count(&count)
+	if count != 0 {
+		t.Fatalf("expected the event to be ignored, %d operations saved", count)
+	}
+	var after models.Account
+	testDB.First(&after, "id = ?", other.ID)
+	if after.Balance != 100000 {
+		t.Fatalf("another account's balance changed to %d", after.Balance)
+	}
+}
+
+// An account that only claims a card's id (no token ever read it) gets none of its purchases
+func TestMonobankWebhookSkipsUnverifiedAccount(t *testing.T) {
+	card := fmt.Sprintf("claimed_card_%d", time.Now().UnixNano())
+	owner := models.Account{
+		ID: uuid.Must(uuid.NewV7()), UserID: uuid.Must(uuid.Parse(createTestUser(t))), Bank: models.BankMonobank,
+		ExternalID: card, MonobankVerified: true, Name: "Owner", Currency: 980,
+	}
+	copied := models.Account{
+		ID: uuid.Must(uuid.NewV7()), UserID: uuid.Must(uuid.Parse(createTestUser(t))), Bank: models.BankMonobank,
+		ExternalID: card, Name: "Copied id", Currency: 980,
+	}
+	testDB.Create(&owner)
+	testDB.Create(&copied)
+
+	apitest.New().
+		Handler(router).
+		Post("/api/v1/webhooks/monobank").
+		Query("token", webhookSecret).
+		JSON(fmt.Sprintf(`{"type": "StatementItem", "data": {"account": "%s", "statementItem":
+			{"id": "claimed_%d", "time": %d, "description": "Shop", "mcc": 5411, "amount": -100, "currencyCode": 980, "balance": 4200}}}`,
+			card, time.Now().UnixNano(), time.Now().Unix())).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	count := func(id uuid.UUID) (n int64) {
+		testDB.Model(&models.Transaction{}).Where("account_id = ?", id).Count(&n)
+		return n
+	}
+	if count(owner.ID) != 1 || count(copied.ID) != 0 {
+		t.Fatalf("owner %d, unverified %d operations; want 1 and 0", count(owner.ID), count(copied.ID))
+	}
+}
+
+// A shared card linked by two users: both accounts get the purchase and the balance
+func TestMonobankWebhookSharedCardReachesEveryLinkedAccount(t *testing.T) {
+	card := fmt.Sprintf("shared_card_%d", time.Now().UnixNano())
+	var ids []uuid.UUID
+	for range 2 {
+		a := models.Account{
+			ID: uuid.Must(uuid.NewV7()), UserID: uuid.Must(uuid.Parse(createTestUser(t))), Bank: models.BankMonobank,
+			ExternalID: card, MonobankVerified: true, Name: "Family card", Currency: 980,
+		}
+		testDB.Create(&a)
+		ids = append(ids, a.ID)
+	}
+
+	apitest.New().
+		Handler(router).
+		Post("/api/v1/webhooks/monobank").
+		Query("token", webhookSecret).
+		JSON(fmt.Sprintf(`{"type": "StatementItem", "data": {"account": "%s", "statementItem":
+			{"id": "shared_%d", "time": %d, "description": "Shop", "mcc": 5411, "amount": -100, "currencyCode": 980, "balance": 4200}}}`,
+			card, time.Now().UnixNano(), time.Now().Unix())).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	for _, id := range ids {
+		var ops int64
+		testDB.Model(&models.Transaction{}).Where("account_id = ?", id).Count(&ops)
+		var a models.Account
+		testDB.First(&a, "id = ?", id)
+		if ops != 1 || a.Balance != 4200 {
+			t.Fatalf("account %s: %d operations, balance %d; want 1 and 4200", id, ops, a.Balance)
+		}
+	}
+}
+
+// A retried older event saves its operation but keeps the balance of the newer one
+func TestMonobankWebhookOlderEventKeepsBalance(t *testing.T) {
+	userID := createTestUser(t)
+	card := fmt.Sprintf("order_card_%d", time.Now().UnixNano())
+	account := models.Account{
+		ID: uuid.Must(uuid.NewV7()), UserID: uuid.Must(uuid.Parse(userID)), Bank: models.BankMonobank,
+		ExternalID: card, MonobankVerified: true, Name: "Mono", Currency: 980,
+	}
+	testDB.Create(&account)
+
+	send := func(id string, at int64, balance int64) {
+		apitest.New().
+			Handler(router).
+			Post("/api/v1/webhooks/monobank").
+			Query("token", webhookSecret).
+			JSON(fmt.Sprintf(`{"type": "StatementItem", "data": {"account": "%s", "statementItem":
+				{"id": "%s", "time": %d, "description": "Shop", "mcc": 5411, "amount": -100, "currencyCode": 980, "balance": %d}}}`,
+				card, id, at, balance)).
+			Expect(t).
+			Status(http.StatusOK).
+			End()
+	}
+	now := time.Now().Unix()
+	send(fmt.Sprintf("new_%d", now), now, 7000)
+	send(fmt.Sprintf("old_%d", now), now-3600, 9000) // delivered late
+
+	var after models.Account
+	testDB.First(&after, "id = ?", account.ID)
+	if after.Balance != 7000 {
+		t.Fatalf("expected the newer balance 7000, got %d", after.Balance)
+	}
 }
 
 func TestMonobankWebhookAuthSecret(t *testing.T) {
-	// Temporarily set secret
-	testCfg.MonobankWebhookSecret = "secret-token-xyz-123"
-	defer func() {
-		testCfg.MonobankWebhookSecret = ""
-	}()
-
 	// 1. Request without secret -> 401
 	apitest.New().
 		Handler(router).
@@ -233,7 +336,7 @@ func TestMonobankWebhookAuthSecret(t *testing.T) {
 		Handler(router).
 		Get("/api/v1/webhooks/monobank").
 		QueryParams(map[string]string{
-			"token": "secret-token-xyz-123",
+			"token": webhookSecret,
 		}).
 		Expect(t).
 		Status(http.StatusOK).
@@ -243,8 +346,31 @@ func TestMonobankWebhookAuthSecret(t *testing.T) {
 	apitest.New().
 		Handler(router).
 		Get("/api/v1/webhooks/monobank").
-		Header("X-Webhook-Secret", "secret-token-xyz-123").
+		Header("X-Webhook-Secret", webhookSecret).
 		Expect(t).
 		Status(http.StatusOK).
+		End()
+
+	// 4. Wrong secret -> 401
+	apitest.New().
+		Handler(router).
+		Get("/api/v1/webhooks/monobank").
+		Query("token", "wrong").
+		Expect(t).
+		Status(http.StatusUnauthorized).
+		End()
+}
+
+// No MONOBANK_WEBHOOK_SECRET: the webhook is off, not open
+func TestMonobankWebhookOffWithoutSecret(t *testing.T) {
+	testCfg.MonobankWebhookSecret = ""
+	defer func() { testCfg.MonobankWebhookSecret = webhookSecret }()
+
+	apitest.New().
+		Handler(router).
+		Post("/api/v1/webhooks/monobank").
+		JSON(`{"type": "StatementItem", "data": {"account": "x", "statementItem": {"id": "y", "time": 1, "amount": -1, "currencyCode": 980}}}`).
+		Expect(t).
+		Status(http.StatusNotFound).
 		End()
 }
