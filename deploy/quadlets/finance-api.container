@@ -14,5 +14,10 @@ Pull=newer
 # CD: podman-auto-update.timer pulls a newer :latest from GHCR and restarts the unit (rolls back if it fails)
 AutoUpdate=registry
 
+# After a reboot Postgres may still be starting ("the database system is starting up"): the API exits, so retry
+[Service]
+Restart=on-failure
+RestartSec=5
+
 [Install]
 WantedBy=default.target
