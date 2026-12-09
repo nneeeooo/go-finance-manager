@@ -232,6 +232,41 @@ func TestGetUserTransactions(t *testing.T) {
 		End()
 }
 
+// A deleted account's operations leave the list (and so the dashboard totals)
+func TestGetUserTransactionsSkipsDeletedAccount(t *testing.T) {
+	userID := createTestUser(t)
+	kept := createTestAccountForUser(t, userID)
+	deleted := createTestAccountForUser(t, userID)
+	createTestTransaction(t, userID, kept)
+	createTestTransaction(t, userID, deleted)
+
+	apitest.New().
+		Handler(router).
+		Delete("/api/v1/accounts/"+deleted).
+		Header("Authorization", authHeaderForUser(t, userID)).
+		Expect(t).
+		Status(http.StatusNoContent).
+		End()
+
+	apitest.New().
+		Handler(router).
+		Get("/api/v1/transactions").
+		Header("Authorization", authHeaderForUser(t, userID)).
+		Expect(t).
+		Status(http.StatusOK).
+		Assert(func(res *http.Response, _ *http.Request) error {
+			var transactions []dto.TransactionResponse
+			if err := json.NewDecoder(res.Body).Decode(&transactions); err != nil {
+				return err
+			}
+			if len(transactions) != 1 || transactions[0].AccountID.String() != kept {
+				return fmt.Errorf("expected only the kept account's operation, got %+v", transactions)
+			}
+			return nil
+		}).
+		End()
+}
+
 func TestGetUserTransactionsErrors(t *testing.T) {
 	t.Run("unauthorized without token", func(t *testing.T) {
 		apitest.New().

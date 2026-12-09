@@ -14,7 +14,6 @@ import (
 	"finance-api/internal/utils"
 
 	"github.com/gin-gonic/gin"
-	"github.com/go-playground/validator/v10"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
@@ -35,7 +34,6 @@ import (
 // @Failure 403 {object} ErrorResponse "Admins only"
 // @Router /users [post]
 func CreateUser(c *gin.Context) {
-	var validate = validator.New()
 	var req user_dto.CreateUserRequest
 
 	// Bind JSON
@@ -332,7 +330,7 @@ func UpdateUser(c *gin.Context) {
 		return
 	}
 	var req user_dto.UpdateUserRequest
-	if err := c.ShouldBindJSON(&req); err != nil || validator.New().Struct(req) != nil {
+	if err := c.ShouldBindJSON(&req); err != nil || validate.Struct(req) != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Password must be 8-128 characters"})
 		return
 	}

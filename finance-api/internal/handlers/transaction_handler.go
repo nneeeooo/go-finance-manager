@@ -8,7 +8,6 @@ import (
 	"finance-api/internal/models"
 
 	"github.com/gin-gonic/gin"
-	"github.com/go-playground/validator/v10"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
@@ -30,7 +29,6 @@ import (
 // @Failure 409 {object} ErrorResponse "Transaction id already exists"
 // @Router /transactions [post]
 func CreateTransaction(c *gin.Context) {
-	var validate = validator.New()
 
 	var req transaction_dto.CreateTransactionRequest
 
@@ -131,7 +129,7 @@ func GetUserTransactions(c *gin.Context) {
 	var transactions []models.Transaction
 
 	if err := db.
-		Joins("JOIN accounts ON accounts.id = transactions.account_id").
+		Joins("JOIN accounts ON accounts.id = transactions.account_id AND accounts.deleted_at IS NULL").
 		Where("accounts.user_id = ?", userID).
 		Order("occurred_at DESC").
 		Find(&transactions).Error; err != nil {
@@ -142,29 +140,9 @@ func GetUserTransactions(c *gin.Context) {
 		return
 	}
 
-	// respond
 	responses := make([]transaction_dto.TransactionResponse, len(transactions))
-
 	for i, t := range transactions {
-		responses[i] = transaction_dto.TransactionResponse{
-			ID:                t.ID,
-			AccountID:         t.AccountID,
-			BankID:            uint16(t.BankID),
-			ExternalID:        t.ExternalID,
-			Amount:            t.Amount,
-			Currency:          t.Currency,
-			OperationAmount:   t.OperationAmount,
-			OperationCurrency: t.OperationCurrency,
-			Balance:           t.Balance,
-			CashbackAmount:    t.CashbackAmount,
-			CommissionRate:    t.CommissionRate,
-			MCC:               t.MCC,
-			Category:          t.Category,
-			Description:       t.Description,
-			Comment:           t.Comment,
-			Hold:              t.Hold,
-			OccurredAt:        t.OccurredAt,
-		}
+		responses[i] = transactionResponse(t)
 	}
 
 	c.JSON(http.StatusOK, responses)
@@ -289,7 +267,7 @@ func UpdateTransaction(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
 		return
 	}
-	if err := validator.New().Struct(req); err != nil {
+	if err := validate.Struct(req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid input"})
 		return
 	}
