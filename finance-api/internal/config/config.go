@@ -5,7 +5,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/joho/godotenv"
 )
@@ -13,7 +12,6 @@ import (
 type Config struct {
 	JWTSecret string
 
-	AppHost string
 	AppPort string
 
 	PostgresHost     string
@@ -35,12 +33,10 @@ type Config struct {
 	// userinfo and revocation go there instead of the public issuer; the browser still uses the public URLs
 	AuthInternalURL string
 
-	MonobankApiUrl             string
-	MonobankToken              string
-	MonobankRateLimitSeconds   int
-	MonobankHistoryStart       time.Time
-	MonobankMaxStatementWindow int
-	MonobankWebhookSecret      string
+	MonobankApiUrl           string
+	MonobankToken            string
+	MonobankRateLimitSeconds int
+	MonobankWebhookSecret    string
 }
 
 func Load(configPath string) *Config {
@@ -53,42 +49,33 @@ func Load(configPath string) *Config {
 		rateLimit = 60
 	}
 
-	historyStart, err := time.Parse("2006-01-02", os.Getenv("MONOBANK_HISTORY_START"))
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	monobankMaxStatementWindow, err := strconv.Atoi(os.Getenv("MONOBANK_MAXSTATEMENTWINDOW"))
-	if err != nil {
-		log.Fatal(err)
-	}
-	if monobankMaxStatementWindow == 0 {
-		monobankMaxStatementWindow = 2682000
+	// The JWT library signs and verifies with any key, even an empty one: a short secret would let anyone mint
+	// Bearer tokens (still accepted next to SSO, for scripts and tests)
+	jwtSecret := os.Getenv("APP_JWT_SECRET")
+	if len(jwtSecret) < 32 {
+		log.Fatal("APP_JWT_SECRET must be at least 32 characters (e.g. openssl rand -base64 48)")
 	}
 
 	return &Config{
-		JWTSecret:                  os.Getenv("APP_JWT_SECRET"),
-		AppHost:                    os.Getenv("APP_HOST"),
-		AppPort:                    os.Getenv("APP_PORT"),
-		PostgresHost:               os.Getenv("POSTGRES_HOST"),
-		PostgresPort:               os.Getenv("POSTGRES_PORT"),
-		PostgresDB:                 os.Getenv("POSTGRES_DB"),
-		PostgresUser:               os.Getenv("POSTGRES_USER"),
-		PostgresPassword:           os.Getenv("POSTGRES_PASSWORD"),
-		PostgresSSLMode:            os.Getenv("POSTGRES_SSLMODE"),
-		GinMode:                    os.Getenv("GIN_MODE"),
-		AuthIssuer:                 strings.TrimRight(os.Getenv("AUTH_ISSUER"), "/"),
-		AuthClientID:               os.Getenv("AUTH_CLIENT_ID"),
-		AuthClientSecret:           os.Getenv("AUTH_CLIENT_SECRET"),
-		AuthRedirectURL:            os.Getenv("AUTH_REDIRECT_URL"),
-		AuthPostLogoutURL:          os.Getenv("AUTH_POST_LOGOUT_URL"),
-		AuthInternalURL:            strings.TrimRight(os.Getenv("AUTH_INTERNAL_URL"), "/"),
-		MonobankApiUrl:             os.Getenv("MONOBANK_API_URL"),
-		MonobankRateLimitSeconds:   rateLimit,
-		MonobankToken:              os.Getenv("MONOBANK_TOKEN"),
-		MonobankHistoryStart:       historyStart,
-		MonobankMaxStatementWindow: monobankMaxStatementWindow,
-		MonobankWebhookSecret:      os.Getenv("MONOBANK_WEBHOOK_SECRET"),
+		JWTSecret:                jwtSecret,
+		AppPort:                  os.Getenv("APP_PORT"),
+		PostgresHost:             os.Getenv("POSTGRES_HOST"),
+		PostgresPort:             os.Getenv("POSTGRES_PORT"),
+		PostgresDB:               os.Getenv("POSTGRES_DB"),
+		PostgresUser:             os.Getenv("POSTGRES_USER"),
+		PostgresPassword:         os.Getenv("POSTGRES_PASSWORD"),
+		PostgresSSLMode:          os.Getenv("POSTGRES_SSLMODE"),
+		GinMode:                  os.Getenv("GIN_MODE"),
+		AuthIssuer:               strings.TrimRight(os.Getenv("AUTH_ISSUER"), "/"),
+		AuthClientID:             os.Getenv("AUTH_CLIENT_ID"),
+		AuthClientSecret:         os.Getenv("AUTH_CLIENT_SECRET"),
+		AuthRedirectURL:          os.Getenv("AUTH_REDIRECT_URL"),
+		AuthPostLogoutURL:        os.Getenv("AUTH_POST_LOGOUT_URL"),
+		AuthInternalURL:          strings.TrimRight(os.Getenv("AUTH_INTERNAL_URL"), "/"),
+		MonobankApiUrl:           os.Getenv("MONOBANK_API_URL"),
+		MonobankRateLimitSeconds: rateLimit,
+		MonobankToken:            os.Getenv("MONOBANK_TOKEN"),
+		MonobankWebhookSecret:    os.Getenv("MONOBANK_WEBHOOK_SECRET"),
 	}
 }
 

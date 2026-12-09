@@ -8,9 +8,7 @@ import (
 
 func TestConfigLoad(t *testing.T) {
 	// Set minimum required environment variables
-	os.Setenv("MONOBANK_HISTORY_START", "2021-09-01")
-	os.Setenv("MONOBANK_MAXSTATEMENTWINDOW", "2682000")
-	os.Setenv("APP_JWT_SECRET", "test-secret")
+	os.Setenv("APP_JWT_SECRET", "test-secret-at-least-32-characters-long")
 	os.Setenv("POSTGRES_HOST", "localhost")
 
 	cfg := config.Load("non-existent-file.env")
@@ -18,8 +16,8 @@ func TestConfigLoad(t *testing.T) {
 		t.Fatal("expected config to be loaded from environment")
 	}
 
-	if cfg.JWTSecret != "test-secret" {
-		t.Fatalf("expected JWTSecret 'test-secret', got '%s'", cfg.JWTSecret)
+	if cfg.JWTSecret != "test-secret-at-least-32-characters-long" {
+		t.Fatalf("expected the JWT secret from the environment, got '%s'", cfg.JWTSecret)
 	}
 
 	if cfg.MonobankRateLimitSeconds != 60 {
