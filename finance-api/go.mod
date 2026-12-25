@@ -13,7 +13,7 @@ require (
 	github.com/joho/godotenv v1.5.1
 	github.com/mvrilo/go-redoc v0.1.5
 	github.com/mvrilo/go-redoc/gin v0.0.0-20250209151614-3a15e2c08553
-	github.com/steinfletcher/apitest v1.6.0
+	github.com/steinfletcher/apitest v1.8.0
 	github.com/swaggo/swag v1.16.6
 	github.com/xuri/excelize/v2 v2.11.1
 	golang.org/x/crypto v0.62.0
